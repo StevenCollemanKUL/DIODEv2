@@ -778,7 +778,7 @@ def plot_diode_v2_results(
     # ==========================================================================
     # FIGURE 1: 3D Pareto Optimalities Plot
     # ==========================================================================
-    fig1 = plt.figure(figsize=(10, 12))
+    fig1 = plt.figure(figsize=(11, 12))
     ax1 = fig1.add_subplot(projection='3d')
 
     if schedules_v1:
@@ -803,9 +803,9 @@ def plot_diode_v2_results(
         msize = 220 if mrk in ["x", "^"] else 55
         ax1.scatter(s.io_cost, s.sram_memory, s.latency, c=col, marker=mrk, s=msize, alpha=0.85)
 
-    ax1.set_xlabel('IO')
-    ax1.set_ylabel('Memory')
-    ax1.set_zlabel('Latency')
+    ax1.set_xlabel('IO', labelpad=12)
+    ax1.set_ylabel('Memory', labelpad=12)
+    ax1.set_zlabel('Latency', labelpad=16)
 
     legend_handles = [
         mlines.Line2D([], [], color='red', marker='o', linestyle='None', markersize=14, label='No precomputation'),
@@ -821,8 +821,8 @@ def plot_diode_v2_results(
         ),
     ]
     fig1.legend(handles=legend_handles, loc='lower center', bbox_to_anchor=(0.5, 0.03), ncol=2, frameon=True)
-    ax1.set_position([0.1, 0.34, 0.8, 0.58])
-    fig1.savefig(f"{filename_prefix}_3Dpareto.png", dpi=150, bbox_inches='tight')
+    ax1.set_position([0.05, 0.32, 0.76, 0.60])
+    fig1.savefig(f"{filename_prefix}_3Dpareto.png", dpi=150, bbox_inches='tight', pad_inches=0.3)
     plt.close(fig1)
 
     # ==========================================================================
