@@ -597,7 +597,7 @@ def explore_design_space_v2(
     max_pre_cuts: int = 2,
     max_post_cuts: int = 2,
     max_tile_samples: int = 16,
-    n_random_mutations: int = 1500,
+    n_random_mutations: int = 5000,
     seed: int = 42,
     eval_cache: Optional[Dict[tuple, Tuple[float, float, float, str, str]]] = None
 ) -> List[UnrestrictedSchedule]:
@@ -734,7 +734,54 @@ def evaluate_diode_v1_baseline(
 
 
 # ==============================================================================
-# 5. VISUALIZATION ENGINE (Generates 3D and 2D Pareto figures like DIODEv1)
+# 4B. QUANTITATIVE PARETO COMPARISON (TERMINAL REPORTING)
+# ==============================================================================
+def print_pareto_comparison(
+    pareto_v2_3d: List[UnrestrictedSchedule],
+    pareto_v1_3d: List[UnrestrictedSchedule]
+) -> None:
+    """
+    Prints quantitative differences between the 3D Pareto fronts of DIODEv2 and
+    DIODEv1 using the lowest (minimum) value per metric (positive % = lower
+    cost in v2) and the dominance share of v1 baseline points.
+    """
+    print(f"Pareto front sizes (3D): DIODEv2 = {len(pareto_v2_3d)} | DIODEv1 = {len(pareto_v1_3d)}")
+    if not pareto_v2_3d or not pareto_v1_3d:
+        print("  Comparison skipped: empty Pareto front.")
+        return
+
+    metrics = [
+        ("io_cost", "IO"),
+        ("sram_memory", "Memory"),
+        ("latency", "Latency"),
+    ]
+
+    for attr, label in metrics:
+        v2_min = min(float(getattr(s, attr)) for s in pareto_v2_3d)
+        v1_min = min(float(getattr(s, attr)) for s in pareto_v1_3d)
+
+        gain_pct = ((v1_min - v2_min) / v1_min * 100.0) if v1_min > 0 else 0.0
+        ratio = (v1_min / v2_min) if v2_min > 0 else float("inf")
+
+        print(
+            f"  {label:7s} | lowest: v2={v2_min:.3e} vs v1={v1_min:.3e} "
+            f"=> gain={gain_pct:+.2f}% ({ratio:.2f}x)"
+        )
+
+    pts_v2 = np.asarray([[s.io_cost, s.sram_memory, s.latency] for s in pareto_v2_3d], dtype=np.float64)
+    pts_v1 = np.asarray([[s.io_cost, s.sram_memory, s.latency] for s in pareto_v1_3d], dtype=np.float64)
+
+    dominated_v1 = 0
+    for p1 in pts_v1:
+        if np.any(np.all(pts_v2 <= p1, axis=1) & np.any(pts_v2 < p1, axis=1)):
+            dominated_v1 += 1
+
+    dom_pct = dominated_v1 / len(pts_v1) * 100.0
+    print(f"  DIODEv1 Pareto points strictly dominated by DIODEv2: {dominated_v1}/{len(pts_v1)} ({dom_pct:.1f}%)")
+
+
+# ==============================================================================
+# 5. VISUALIZATION ENGINE (3D: DIODEv2 only | 2D: DIODEv2 + light-grey v1 bg)
 # ==============================================================================
 def plot_diode_v2_results(
     schedules_v2: List[UnrestrictedSchedule],
@@ -743,9 +790,10 @@ def plot_diode_v2_results(
     pareto_v2: Optional[Dict[Tuple[str, ...], List[UnrestrictedSchedule]]] = None
 ):
     """
-    Generates the 3D Pareto frontier plot (<prefix>_3Dpareto.png) and the 2D
-    projected Pareto plots (<prefix>_2Dpareto.png), with a high-contrast DIODEv1
-    reference overlay to highlight newly unlocked Pareto-optimal regions.
+    Generates:
+      - <prefix>_3Dpareto.png: DIODEv2 3D Pareto frontier only.
+      - <prefix>_2Dpareto.png: DIODEv2 2D Pareto projections with DIODEv1
+        reference curves in light grey in the background.
     """
     color_map = {
         "No precomputation": "red",
@@ -776,26 +824,10 @@ def plot_diode_v2_results(
         pareto_io_lat = pareto_v2[obj_io_lat]
 
     # ==========================================================================
-    # FIGURE 1: 3D Pareto Optimalities Plot
+    # FIGURE 1: 3D Pareto Optimalities Plot (DIODEv2 only)
     # ==========================================================================
-    fig1 = plt.figure(figsize=(11, 12))
+    fig1 = plt.figure(figsize=(11.5, 12))
     ax1 = fig1.add_subplot(projection='3d')
-
-    if schedules_v1:
-        v1_3d = extract_pareto_front(schedules_v1, obj_3d)
-        ax1.scatter(
-            [s.io_cost for s in v1_3d],
-            [s.sram_memory for s in v1_3d],
-            [s.latency for s in v1_3d],
-            c="#555555",
-            edgecolors="black",
-            linewidths=0.7,
-            marker="D",
-            s=95,
-            alpha=0.9,
-            depthshade=False,
-            label="DIODEv1 front"
-        )
 
     for s in pareto_3d:
         col = color_map.get(s.category, "gray")
@@ -805,9 +837,13 @@ def plot_diode_v2_results(
 
     ax1.set_xlabel('IO', labelpad=12)
     ax1.set_ylabel('Memory', labelpad=12)
-    ax1.set_zlabel('Latency', labelpad=16)
+    ax1.set_zlabel('Latency', labelpad=8)
 
-    legend_handles = [
+    # Zorg dat de z-as ticks en label binnen de rechter marge blijven
+    ax1.tick_params(axis='z', pad=4)
+    ax1.set_position([0.04, 0.30, 0.68, 0.62])
+
+    legend_handles_3d = [
         mlines.Line2D([], [], color='red', marker='o', linestyle='None', markersize=14, label='No precomputation'),
         mlines.Line2D([], [], color='green', marker='o', linestyle='None', markersize=14, label='Left precomputation'),
         mlines.Line2D([], [], color='blue', marker='o', linestyle='None', markersize=14, label='Right precomputation'),
@@ -815,54 +851,57 @@ def plot_diode_v2_results(
         mlines.Line2D([], [], color='gray', marker='x', linestyle='None', markersize=14, label='Per-disparity'),
         mlines.Line2D([], [], color='gray', marker='^', linestyle='None', markersize=14, label='Full-batch'),
         mlines.Line2D([], [], color='gray', marker='o', linestyle='None', markersize=14, label='Tiled / Hybrid'),
-        mlines.Line2D(
-            [], [], color='#555555', marker='D', markeredgecolor='black',
-            linestyle='None', markersize=11, label='DIODEv1 baseline'
-        ),
     ]
-    fig1.legend(handles=legend_handles, loc='lower center', bbox_to_anchor=(0.5, 0.03), ncol=2, frameon=True)
-    ax1.set_position([0.05, 0.32, 0.76, 0.60])
-    fig1.savefig(f"{filename_prefix}_3Dpareto.png", dpi=150, bbox_inches='tight', pad_inches=0.3)
+    leg1 = fig1.legend(
+        handles=legend_handles_3d,
+        loc='lower center',
+        bbox_to_anchor=(0.5, 0.03),
+        ncol=2,
+        frameon=True
+    )
+
+    fig1.savefig(
+        f"{filename_prefix}_3Dpareto.png",
+        dpi=150,
+        bbox_inches='tight',
+        pad_inches=0.45,
+        bbox_extra_artists=[leg1, ax1.xaxis.label, ax1.yaxis.label, ax1.zaxis.label]
+    )
     plt.close(fig1)
 
     # ==========================================================================
-    # FIGURE 2: 2D Projections (3 Subplots + Shared Legend)
+    # FIGURE 2: 2D Projections (DIODEv2 foreground + DIODEv1 light-grey bg)
     # ==========================================================================
     fig2, axes = plt.subplots(2, 2, figsize=(14, 12))
 
     def _plot_2d_panel(ax, front_v2, front_v1, x_attr, y_attr, x_lbl, y_lbl, title, log_x=False, log_y=False):
         if front_v1:
-            xs = [getattr(s, x_attr) for s in front_v1]
-            ys = [getattr(s, y_attr) for s in front_v1]
+            v1_sorted = sorted(front_v1, key=lambda s: (getattr(s, x_attr), getattr(s, y_attr)))
+            xs = [getattr(s, x_attr) for s in v1_sorted]
+            ys = [getattr(s, y_attr) for s in v1_sorted]
             ax.plot(
                 xs, ys,
-                linestyle=":", linewidth=1.4, color="#555555", alpha=0.75, zorder=1
+                linestyle="--", linewidth=1.4, color="#A8A8A8", alpha=0.85, zorder=1
             )
             ax.scatter(
                 xs, ys,
-                c="#555555",
-                edgecolors="black",
+                c="#B0B0B0",
+                edgecolors="#8E8E8E",
                 linewidths=0.9,
-                marker="D",
-                s=105,
-                alpha=0.92,
+                marker="o",
+                s=145,
+                alpha=0.65,
                 zorder=2
             )
-            ax.scatter(
-                xs, ys,
-                facecolors="none",
-                edgecolors="#222222",
-                linewidths=1.4,
-                marker="D",
-                s=165,
-                alpha=0.85,
-                zorder=4
-            )
+
         for s in front_v2:
             col = color_map.get(s.category, "gray")
             mrk = marker_map.get(s.batch_regime, "o")
             msize = 220 if mrk in ["x", "^"] else 65
-            ax.scatter(getattr(s, x_attr), getattr(s, y_attr), c=col, marker=mrk, s=msize, alpha=0.88, zorder=3)
+            ax.scatter(
+                getattr(s, x_attr), getattr(s, y_attr),
+                c=col, marker=mrk, s=msize, alpha=0.95, zorder=4
+            )
 
         ax.set_xlabel(x_lbl)
         ax.set_ylabel(y_lbl)
@@ -881,8 +920,14 @@ def plot_diode_v2_results(
     _plot_2d_panel(axes[0, 1], pareto_mem_lat, v1_mem_lat, "sram_memory", "latency", "Memory", "Latency", "Memory vs Latency")
     _plot_2d_panel(axes[1, 0], pareto_io_lat, v1_io_lat, "io_cost", "latency", "IO", "Latency", "IO vs Latency")
 
+    legend_handles_2d = legend_handles_3d + [
+        mlines.Line2D(
+            [], [], color='#B0B0B0', marker='o', markeredgecolor='#8E8E8E',
+            linestyle='--', linewidth=1.4, markersize=13, alpha=0.8, label='DIODEv1 Pareto (bg)'
+        ),
+    ]
     axes[1, 1].axis('off')
-    axes[1, 1].legend(handles=legend_handles, loc='center', frameon=True, fontsize=16)
+    axes[1, 1].legend(handles=legend_handles_2d, loc='center', frameon=True, fontsize=16)
 
     plt.tight_layout()
     fig2.savefig(f"{filename_prefix}_2Dpareto.png", dpi=150, bbox_inches='tight')
@@ -912,8 +957,8 @@ def DIODEv2(
     """
     Main entry point for DIODEv2.
     Runs unrestricted design space exploration with explicit shared-weight
-    exploitation, prints novel Pareto-optimal schedules unlocked by arbitrary
-    splits and per-stage tile sizes, and exports the 3D and 2D Pareto figures.
+    exploitation, prints quantitative v2-vs-v1 Pareto comparisons and novel
+    schedules, and exports the 3D and 2D Pareto figures for DIODEv2.
     """
     net = StereoNetwork(
         listC=listC, listF=listF, P=P, Q=Q, OX=OX, OY=OY,
@@ -947,8 +992,10 @@ def DIODEv2(
         obj_io_lat: extract_pareto_front(schedules_v2, obj_io_lat),
     }
     pareto_3d = pareto_cache[obj_3d]
+    pareto_v1_3d = extract_pareto_front(schedules_v1, obj_3d)
 
     print(f"Evaluated schedules: {len(schedules_v2)} | 3D Pareto-optimal points: {len(pareto_3d)}")
+    print_pareto_comparison(pareto_3d, pareto_v1_3d)
 
     novel_schedules = [
         s for s in pareto_3d
